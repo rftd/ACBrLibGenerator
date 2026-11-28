@@ -151,7 +151,10 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ needs.sources.outputs.commit }}
           SOURCE_REVISION: ${{ needs.sources.outputs.revision }}
-        shell: pwsh
+        # ACBrInstall invokes powershell.exe to extract OPM packages. Starting
+        # from pwsh leaks PowerShell 7 module paths through Python into 5.1,
+        # causing Expand-Archive to load an incompatible module.
+        shell: powershell
         run: python scripts/bootstrap.py --profile windows --environment C:/acbr-env --sources build/acbr --installers build/installers/target/release --state dist/bootstrap --existing-sources --expected-commit $env:SOURCE_COMMIT --expected-revision $env:SOURCE_REVISION
       - name: Instalar Inno Setup verificado
         shell: pwsh
