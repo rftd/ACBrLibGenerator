@@ -16,11 +16,9 @@ Cada execução cria uma pasta própria com binários, ZIPs, `build.log`, `manif
 ## Configuração
 
 - [config/toolchain.json](config/toolchain.json): commit dos instaladores, versões FPC/Lazarus, revisão SVN ACBr, cross-compilers e Inno Setup com SHA256.
-- [config/mirror.json](config/mirror.json): origem SVN, branch `svn/trunk` e primeira revisão importada.
-- [config/sources.lock.json](config/sources.lock.json): seleção opcional de SHA Git e revisão SVN para uso avançado via CLI. Os workflows fixam os fontes automaticamente por execução.
 - [config/builds.json](config/builds.json): bibliotecas, modos, Monitor e instaladores por perfil.
 
-A imagem inicial usa FPC 3.2.2, Lazarus 4.6 e revisão ACBr 48919 como base de preparação. Nos builds do CI, os fontes são substituídos pelo commit Git selecionado do mirror em `/opt/acbr`; os pacotes são registrados e recompilados antes dos produtos. Atualizar os fontes não exige reconstruir o toolchain. Alterações no FPC/Lazarus ou cross-compilers exigem uma nova imagem.
+A imagem inicial usa FPC 3.2.2, Lazarus 4.6 e revisão ACBr 48919 como base de preparação. Nos builds do CI, os fontes são substituídos pela revisão SVN fixada para a execução em `/opt/acbr`; os pacotes são registrados e recompilados antes dos produtos. Atualizar os fontes não exige reconstruir o toolchain. Alterações no FPC/Lazarus ou cross-compilers exigem uma nova imagem.
 
 A imagem usa as CLIs dos instaladores. Quando `--build-only` estiver disponível, dispensa adicionar OPM/designer e componentes à IDE; versões anteriores também configuram a IDE. Os compiladores são verificados com um programa de teste, incluindo cada alvo cross configurado.
 
@@ -28,7 +26,7 @@ O PascalInstall prepara o ambiente nativo. Os compiladores cross são construíd
 
 ## Uso local
 
-Requer Python 3.11 ou posterior e um ambiente Lazarus/ACBr preparado. Nesta versão, a pasta de saída não pode conter espaços; a pasta dos fontes pode.
+Requer Python 3.11 ou posterior e um ambiente Lazarus/ACBr preparado. Para compilar fontes exportados por este gerador, mantenha o arquivo `.acbr-source.json` junto deles. Nesta versão, a pasta de saída não pode conter espaços; a pasta dos fontes pode.
 
 ```bash
 # Inspecionar projetos e modos
@@ -70,21 +68,20 @@ A construção inicial instala FPC/Lazarus e compila as dependências ACBr. É a
 
 O ambiente contém os fontes ACBr na revisão configurada e as dependências resolvidas pelo catálogo OPM. O bootstrap do `fpclazup` e o catálogo OPM ainda são consultados pelos instaladores: fixar versões não torna duas reconstruções da imagem necessariamente idênticas. Para repetir um ambiente publicado, use a referência **por digest** da imagem, registrada pelo workflow.
 
-## Mirror SVN e builds manuais
+## Fontes SVN e builds manuais
 
-A branch `main` contém a automação. A branch `svn/trunk` recebe os commits do ACBr via `git svn`, preservando autor, mensagem e `git-svn-id`. O fluxo é unidirecional: não faz `dcommit`, merge com `main` nem push forçado.
+Cada execução consulta a revisão atual do SVN uma única vez e grava `source-lock.json` com URL, UUID do repositório e revisão numérica. Os jobs Windows e Linux baixam os fontes diretamente do SVN antes de preparar os pacotes e compilar. O empacotamento baixa os arquivos da mesma revisão para reunir schemas, INIs e changelogs compatíveis. Não há branch de fontes, histórico SVN importado, git-svn ou cache de fontes.
 
-A importação começa na revisão **48919**, configurável antes da primeira execução. O histórico anterior não é importado. A primeira sincronização pode demorar; as seguintes são incrementais. O cache de metadados é reutilizado, mas pode ser reconstruído a partir da branch publicada. Arquivos de 100 MiB ou mais interrompem a publicação com uma mensagem explícita; o script não os remove silenciosamente do histórico.
-
-Para sincronizar localmente, instale `git-svn` e Subversion:
+Para baixar localmente, instale Subversion e execute:
 
 ```bash
-python3 scripts/sync_mirror.py --repository https://github.com/rftd/ACBrLibGenerator.git
-# Após conferir o estado, publique somente a branch do mirror:
-python3 scripts/sync_mirror.py --repository https://github.com/rftd/ACBrLibGenerator.git --push
+python3 scripts/resolve_sources.py --output dist/source-lock.json
+# Opcional: acrescente --revision 49586 para repetir uma revisão específica.
+python3 scripts/download_sources.py --lock dist/source-lock.json --sources build/acbr
+# No Windows, acrescente --include-dlls para gerar os instaladores do Monitor.
 ```
 
-No GitHub, **Sincronizar SVN** executa somente por acionamento manual. Consulta automaticamente a revisão mais recente do SVN. O push com `GITHUB_TOKEN` não é usado como gatilho implícito de outro workflow.
+O download usa `svn export` com revisão operativa e peg revision explícitas, ignora externals e expansão de keywords, e usa LF para arquivos com propriedade SVN de fim de linha nativo. Não decodifica nem recodifica os fontes: preserva ANSI, UTF-8 e BOM. A pasta de destino deve estar vazia. Somente uma exportação concluída recebe o registro `.acbr-source.json` usado na validação de origem e revisão. Novos commits no SVN entre os jobs não alteram a revisão selecionada.
 
 Para gerar os arquivos:
 
@@ -93,7 +90,7 @@ Para gerar os arquivos:
 3. Em **Artifacts**, baixe **pacotes-acbr**, que contém os ZIPs finais das bibliotecas e os instaladores Windows do Monitor.
 4. Compartilhe o link da execução para outras pessoas baixarem os arquivos. O resumo do job de empacotamento também oferece um link direto ao artefato.
 
-Cada execução consulta a revisão mais recente do SVN e seleciona um único SHA para os builds Linux e Windows. Não é necessário atualizar `main`, criar uma tag ou editar o lock a cada compilação. O mirror `svn/trunk` é atualizado automaticamente. O `source-lock.json` acompanha os pacotes para identificar os fontes usados.
+O `source-lock.json` acompanha os pacotes para identificar a revisão SVN usada por todos os jobs. Não é necessário atualizar `main`, criar uma tag ou editar um lock versionado a cada compilação.
 
 Os downloads de artefatos exigem login no GitHub e acesso de leitura ao repositório. Os arquivos expiram conforme a retenção configurada no repositório; consulte a [documentação de downloads do GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
 
@@ -102,7 +99,6 @@ Os downloads de artefatos exigem login no GitHub e acesso de leitura ao reposit�
 | Workflow | Gatilho | Responsabilidade |
 |---|---|---|
 | [ci.yml](.github/workflows/ci.yml) | Manual ou chamado pelo build | Testes, integração com SVN temporário e verificação Docker |
-| [mirror.yml](.github/workflows/mirror.yml) | Manual | Sincronizar `svn/trunk` na revisão mais recente |
 | [image.yml](.github/workflows/image.yml) | Manual ou chamado pelo build | Reconstruir e publicar o toolchain Linux no GHCR |
 | [build.yml](.github/workflows/build.yml) | Manual | Validar, preparar fontes e ambiente, compilar e disponibilizar os pacotes nos artefatos |
 
@@ -110,18 +106,16 @@ Todos os workflows são iniciados manualmente, sem parâmetros. O build completo
 
 Cada build completo reconstrói a imagem Linux sem cache de camadas, com uma tag exclusiva por execução/tentativa, além das tags `sha-<commit>` e `toolchain-v1`. FPC, Lazarus e pacotes são preparados novamente. O build recebe a referência por digest e o resumo registra esse valor. No Windows, o runner prepara um ambiente novo e compila os instaladores sem restaurar o cache Cargo. Os projetos são compilados com `-B --recursive`, incluindo a reconstrução dos pacotes dependentes. Esse processo aumenta o tempo de compilação. A CLI local continua permitindo `--incremental`; uma imagem explicitamente informada ao workflow reutilizável também continua sendo respeitada.
 
-O mirror importa os arquivos por git-svn sem conversão de texto e desativa filtros, expansão de identificadores, conversão de fim de linha e `working-tree-encoding` no checkout privado. Antes de publicar, compara os blobs de arquivos críticos listados em `config/mirror.json` com `svn cat --ignore-keywords` na mesma revisão, em bytes, e registra seus SHA-256 em `mirror-state.json`. Uma divergência interrompe a publicação. O cache do mirror guarda o histórico de importação, não produtos de compilação. Os checkouts usados para compilar e empacotar também são materializados diretamente dos blobs, preservando ANSI, UTF-8, BOM e quebras de linha. Para auditar codificação pela API do GitHub, use os blobs Git e valide o hash; a API de conteúdo pode retornar texto recodificado.
-
-O checkout verificado recebe uma adaptação de compatibilidade para revisões em que a ACBrLibDIS ainda chama os métodos antigos de conversão de strings. O gerador usa `ConverterStringEntrada`/`ConverterStringSaida` da classe base e registra o arquivo e seus hashes no `environment.json`. A adaptação preserva a codificação dos arquivos, é dispensada quando os métodos antigos ainda existem e não altera o SVN nem a branch do mirror.
+O checkout verificado recebe uma adaptação de compatibilidade para revisões em que a ACBrLibDIS ainda chama os métodos antigos de conversão de strings. O gerador usa `ConverterStringEntrada`/`ConverterStringSaida` da classe base e registra o arquivo e seus hashes no `environment.json`. A adaptação preserva a codificação dos arquivos, é dispensada quando os métodos antigos ainda existem e não altera o SVN nem os fontes remotos.
 
 Ao encerrar o contêiner, mesmo com falha de compilação, o gerador devolve a propriedade dos artefatos ao usuário do runner. Isso permite anexar manifestos e logs privados ao workflow para diagnóstico.
 
-São usadas as permissões `contents: write` para atualizar o mirror e `packages: write` para publicar a imagem. Credenciais não são gravadas no cache SVN/Git. A primeira publicação dos arquivos locais e a autorização de acesso ao repositório privado, se houver, são necessárias antes de executar os workflows.
+São usadas as permissões `contents: read` para a automação e `packages: write` para publicar a imagem. O download público dos fontes SVN não usa credenciais do GitHub. A primeira publicação dos arquivos locais e a autorização de acesso ao repositório privado, se houver, são necessárias antes de executar os workflows.
 
 ## Desenvolvimento e validação
 
 ```bash
-bash scripts/install_git_svn.sh  # versões compatíveis no Ubuntu/CI
+sudo apt-get install subversion  # integração com SVN temporário
 python3 -m unittest discover -s tests -v
 python3 -m compileall -q acbrlibgenerator scripts
 docker build --check -f docker/Dockerfile .

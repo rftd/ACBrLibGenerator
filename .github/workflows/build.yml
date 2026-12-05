@@ -16,13 +16,7 @@ jobs:
     needs: checks
     runs-on: ubuntu-22.04
     timeout-minutes: 180
-    permissions:
-      contents: write
-    concurrency:
-      group: svn-mirror
-      cancel-in-progress: false
     outputs:
-      commit: ${{ steps.source.outputs.commit }}
       revision: ${{ steps.source.outputs.revision }}
     steps:
       - uses: actions/checkout@v7
@@ -32,36 +26,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Instalar Git e git-svn compatíveis
-        run: bash scripts/install_git_svn.sh
-      - uses: actions/cache/restore@v6
-        with:
-          path: build/svn-mirror/.git
-          key: svn-${{ hashFiles('config/mirror.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: svn-${{ hashFiles('config/mirror.json') }}-
-      - name: Sincronizar SVN e publicar o mirror
-        id: mirror
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python scripts/sync_mirror.py --repository "https://github.com/$GITHUB_REPOSITORY.git" --push
-      - uses: actions/cache/save@v6
-        with:
-          path: build/svn-mirror/.git
-          key: svn-${{ hashFiles('config/mirror.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Resolver fontes imutáveis
+      - name: Instalar SVN
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes subversion
+      - name: Fixar revisão SVN desta execução
         id: source
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SOURCE_REF: ${{ steps.mirror.outputs.commit }}
-          SOURCE_LOCK: config/sources.lock.json
-        run: python scripts/resolve_sources.py --repository "https://github.com/$GITHUB_REPOSITORY.git" --ref "$SOURCE_REF" --lock "$SOURCE_LOCK"
+        run: python scripts/resolve_sources.py --output dist/source-lock.json
       - name: Registrar revisão usada
         shell: python
         run: |
           import json, os
           lock = json.load(open('dist/source-lock.json'))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
-              print(f"Fontes ACBr: SVN r{lock['revision']} — Git `{lock['commit']}`", file=out)
+              print(f"Fontes ACBr: SVN r{lock['revision']}", file=out)
       - uses: actions/upload-artifact@v7
         with:
           name: source-lock
@@ -78,13 +56,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-      - uses: actions/checkout@v7
+      - name: Instalar SVN
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes subversion
+      - uses: actions/download-artifact@v7
         with:
-          ref: ${{ needs.sources.outputs.commit }}
-          path: build/acbr
-          persist-credentials: false
-      - name: Restaurar bytes originais dos fontes
-        run: python3 scripts/checkout_sources.py build/acbr ${{ needs.sources.outputs.commit }}
+          name: source-lock
+          path: dist
+      - name: Baixar fontes da revisão fixada
+        run: python3 scripts/download_sources.py --lock dist/source-lock.json --sources build/acbr
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -92,7 +73,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Compilar na imagem preparada
         env:
-          SOURCE_COMMIT: ${{ needs.sources.outputs.commit }}
           SOURCE_REVISION: ${{ needs.sources.outputs.revision }}
           REQUESTED_IMAGE: ${{ needs.image.outputs.image }}
         run: python3 scripts/ci_build.py
@@ -115,11 +95,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.sources.outputs.commit }}
-          path: build/acbr
-          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -144,29 +119,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - working-directory: build/installers
         run: cargo build --release --locked -p acbrinstall -p pascalinstall
-      - name: Restaurar bytes originais dos fontes
-        run: python scripts/checkout_sources.py build/acbr ${{ needs.sources.outputs.commit }}
       - name: Instalar SVN
         shell: pwsh
         run: |
           choco install sliksvn --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar SVN' }
           'C:\Program Files\SlikSvn\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Preparar ambiente com os fontes espelhados
+      - uses: actions/download-artifact@v7
+        with:
+          name: source-lock
+          path: dist
+      - name: Baixar fontes da revisão fixada
+        run: python scripts/download_sources.py --lock dist/source-lock.json --sources build/acbr --include-dlls
+      - name: Preparar ambiente com os fontes SVN
         env:
-          SOURCE_COMMIT: ${{ needs.sources.outputs.commit }}
           SOURCE_REVISION: ${{ needs.sources.outputs.revision }}
         # ACBrInstall invokes powershell.exe to extract OPM packages. Starting
         # from pwsh leaks PowerShell 7 module paths through Python into 5.1,
         # causing Expand-Archive to load an incompatible module.
         shell: powershell
-        run: python scripts/bootstrap.py --profile windows --environment C:/acbr-env --sources build/acbr --installers build/installers/target/release --state dist/bootstrap --existing-sources --expected-commit $env:SOURCE_COMMIT --expected-revision $env:SOURCE_REVISION
+        run: python scripts/bootstrap.py --profile windows --environment C:/acbr-env --sources build/acbr --installers build/installers/target/release --state dist/bootstrap --existing-sources --expected-revision $env:SOURCE_REVISION
       - name: Instalar Inno Setup verificado
         shell: pwsh
         run: ./scripts/install_inno.ps1
       - name: Compilar projetos e instaladores
         env:
-          SOURCE_COMMIT: ${{ needs.sources.outputs.commit }}
           SOURCE_REVISION: ${{ needs.sources.outputs.revision }}
         run: python scripts/ci_build.py
       - uses: actions/upload-artifact@v7
@@ -200,16 +177,15 @@ jobs:
           ref: ${{ github.sha }}
           path: generator
           persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.sources.outputs.commit }}
-          path: sources
-          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Restaurar bytes originais dos fontes
-        run: python generator/scripts/checkout_sources.py sources ${{ needs.sources.outputs.commit }}
+      - name: Instalar SVN
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes subversion
+      - name: Baixar fontes para empacotamento na mesma revisão
+        run: python generator/scripts/download_sources.py --lock source-lock.json --sources sources
       - name: Montar ZIPs e instaladores no padrão FinalBuilder
         run: python generator/scripts/package_release.py --artifacts artifacts --sources sources --lock source-lock.json --output publish
       - uses: actions/upload-artifact@v7

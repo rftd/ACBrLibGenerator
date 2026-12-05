@@ -52,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
         self.sources=self.root/'sources';self.artifacts=self.root/'artifacts';self.templates=self.root/'templates';self.output=self.root/'publish'
-        self.lock={'commit':'a'*40,'revision':'123','svn_url':'https://svn.example/trunk'}
+        self.lock={'uuid':'test-repo','revision':'123','svn_url':'https://svn.example/trunk'}
         lib=self.sources/'Projetos/ACBrLib/Fontes/CEP';lib.mkdir(parents=True)
         (lib/'ACBrLibCEP.lpi').write_text('''<CONFIG><ProjectOptions><VersionInfo><MajorVersionNr Value="1"/><MinorVersionNr Value="2"/><RevisionNr Value="3"/><BuildNr Value="4"/><StringTable ProductVersion="99.88.77"/></VersionInfo><BuildModes><Item1 Name="Windows"/></BuildModes></ProjectOptions><CompilerOptions><Target><Filename Value="bin/Windows/ST/Cdecl/ACBrCEP32"/></Target><CodeGeneration><TargetCPU Value="i386"/><TargetOS Value="win32"/></CodeGeneration></CompilerOptions></CONFIG>''')
         for rel,text in [('Projetos/ACBrLib/Fontes/CEP/ACBrLibCEP-change-log.txt','lib log'),('Projetos/ACBrLib/Fontes/Comum/ACBrLibComum-change-log.txt','common log'),('Fontes/service.ini','new ini'),('schemas/current.xsd','schema')]:
@@ -71,7 +71,7 @@ class ReleaseTests(unittest.TestCase):
                     p=directory/f'ACBrMonitorPLUS-1.4.0.9-{arch}-Instalador.exe';p.write_bytes(b'installer')
                     jobs.append({'project':'ACBrMonitor','mode':arch,'target':target,'status':'success','library':False,'installer':True,'files':[{'path':p.name,'sha256':sha256(p)}]})
             else:jobs.append({'project':'ACBrMonitor','mode':'Linux','target':'x86_64-linux','status':'success','library':False,'installer':False,'files':[]})
-            report={'status':'success','source':{'commit':'a'*40,'revision':'123'},'jobs':jobs};p=directory/'manifest.json';p.write_text(json.dumps(report));self.reports.append((p,report))
+            report={'status':'success','source':{'uuid':'test-repo','revision':'123','url':'https://svn.example/trunk'},'jobs':jobs};p=directory/'manifest.json';p.write_text(json.dumps(report));self.reports.append((p,report))
 
     def collect(self):
         with patch('acbrlibgenerator.release.verify'), patch('acbrlibgenerator.release.release_libraries',return_value=('ACBrLibCEP',)):
@@ -90,7 +90,7 @@ class ReleaseTests(unittest.TestCase):
         lib=Catalog.load(self.sources).libraries[0];self.assertEqual(project_file_version(lib),'1.2.3.4');self.assertEqual(lib.version,'99.88.77')
 
     def test_revisions_cannot_be_mixed(self):
-        p,r=self.reports[1];r['source']['commit']='b'*40;p.write_text(json.dumps(r))
+        p,r=self.reports[1];r['source']['revision']='124';p.write_text(json.dumps(r))
         with self.assertRaisesRegex(ValueError,'revisões diferentes'):self.collect()
 
     def test_release_rejects_libraries_outside_finalbuilder(self):

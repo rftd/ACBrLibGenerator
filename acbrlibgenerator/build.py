@@ -14,7 +14,7 @@ import zipfile
 from . import __version__, installer
 from .catalog import Catalog, Mode, Project, relative_binary_path
 from .common import Runner, lazbuild, primary_config, sha256, write_json
-from .mirror import metadata, git
+from .sources import source_info
 from .versioning import file_version, project_file_version
 from .distribution import release_libraries
 
@@ -102,19 +102,6 @@ def describe(jobs, output: Path, tool, pcp: Path, rebuild=True):
     return entries
 
 
-def source_info(root: Path):
-    result = {"path": str(root), "revision": None}
-    if (root / ".git").exists():
-        state = metadata(root, "HEAD")
-        result.update(state)
-        result["modified_files"] = git(root, "diff", "HEAD", "--name-only").stdout.splitlines()
-        return result
-    if (root / ".svn").is_dir() and shutil.which("svn"):
-        output = subprocess.check_output(["svn", "info", "--show-item", "revision", str(root)], text=True)
-        result["revision"] = output.strip()
-    return result
-
-
 def archive(job: Job, binary: Path, directory: Path, sources: Path):
     version = file_version(binary) if job.mode.os.startswith("win") else project_file_version(job.project)
     version = component(version)
@@ -139,7 +126,7 @@ def archive(job: Job, binary: Path, directory: Path, sources: Path):
 
 
 def execute(catalog, profile, environment: Path, output: Path, *, tool=None, pcp=None, iscc=None,
-            rebuild=True, runner_factory=Runner, expected_revision=None, metadata=None, expected_commit=None):
+            rebuild=True, runner_factory=Runner, expected_revision=None, metadata=None):
     jobs, skipped = plan(catalog, profile)
     tool = tuple(tool or [str(lazbuild(environment))])
     pcp = pcp or primary_config(environment)
@@ -152,8 +139,6 @@ def execute(catalog, profile, environment: Path, output: Path, *, tool=None, pcp
     provenance = source_info(catalog.sources)
     if expected_revision and provenance["revision"] != str(expected_revision):
         raise ValueError(f"Revisão ACBr incompatível: esperado {expected_revision}, encontrado {provenance['revision']}")
-    if expected_commit and provenance.get("commit") != expected_commit:
-        raise ValueError("SHA Git dos fontes não corresponde ao commit selecionado")
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     # A new directory, even after a failure, prevents reusing stale binaries.

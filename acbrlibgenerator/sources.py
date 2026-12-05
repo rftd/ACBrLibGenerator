@@ -1,75 +1,111 @@
-"""Resolve immutable mirrored sources for manual builds and release tags."""
+"""Pin a single SVN revision and export fresh sources without Git conversion."""
 import argparse
 import json
+import os
 from pathlib import Path
-import re
-import tempfile
-from .mirror import git, metadata, raw_attributes
-from .common import write_json
+import subprocess
+import xml.etree.ElementTree as ET
+
+from .common import Runner, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
-SHA = re.compile(r'^[0-9a-f]{40}$')
+STATE_FILE = '.acbr-source.json'
+SOURCE_FOLDERS = ('Fontes', 'Pacotes/Lazarus', 'Projetos/ACBrLib/Fontes',
+                  'Projetos/ACBrMonitorPLUS', 'Exemplos/ACBrDFe/Schemas')
 
 
-def materialize(folder, commit):
-    """Restore a disposable CI checkout from blobs, bypassing Git conversions."""
-    if not SHA.fullmatch(commit or '') or metadata(folder, 'HEAD')['commit'] != commit:
-        raise ValueError('Checkout não corresponde ao commit de fontes selecionado')
-    raw_attributes(folder)
-    # Discard cached stat data: checkout-index otherwise skips files whose
-    # timestamps still match the index even after attributes have changed.
-    git(folder, 'read-tree', '--empty')
-    git(folder, 'read-tree', 'HEAD')
-    git(folder, 'checkout-index', '--all', '--force')
+def validate(lock):
+    revision = str(lock.get('revision', ''))
+    if not revision.isascii() or not revision.isdigit() or int(revision) <= 0:
+        raise ValueError('Fixe uma revisão SVN numérica positiva')
+    url = lock.get('svn_url', '')
+    if not isinstance(url, str) or not url.startswith(('https://', 'file://')) or '@' in url:
+        raise ValueError('Origem SVN inválida')
+    if not isinstance(lock.get('uuid'), str) or not lock['uuid']:
+        raise ValueError('UUID do repositório SVN ausente')
+    return {'svn_url': url.rstrip('/'), 'revision': revision, 'uuid': lock['uuid']}
 
 
-def resolve(repository, ref, config):
-    if not SHA.fullmatch(ref or '') and ref != config['branch']:
-        raise ValueError('Use um SHA Git completo ou a branch configurada do mirror')
-    with tempfile.TemporaryDirectory(prefix='acbr-source-') as temporary:
-        folder = Path(temporary)
-        git(folder, 'init')
-        git(folder, 'remote', 'add', 'origin', repository)
-        git(folder, 'fetch', '--depth=1', '--no-tags', 'origin', ref)
-        state = metadata(folder, 'FETCH_HEAD')
-    if state['url'] != config['svn_url'].rstrip('/'):
-        raise ValueError('O commit selecionado não pertence ao SVN configurado')
-    return {'branch': config['branch'], 'commit': state['commit'], 'revision': state['revision'], 'svn_url': state['url']}
+def svn_info(target, revision=None):
+    args = ['svn', 'info', '--non-interactive', '--xml']
+    if revision is not None:
+        args.extend(['-r', str(revision)])
+    entry = ET.fromstring(subprocess.check_output([*args, str(target)])).find('entry')
+    return validate({'svn_url': entry.findtext('url'), 'revision': entry.get('revision'),
+                     'uuid': entry.findtext('repository/uuid')})
+
+
+def resolve(url, revision=None):
+    if revision is not None and (not str(revision).isascii() or not str(revision).isdigit() or int(revision) <= 0):
+        raise ValueError('Fixe uma revisão SVN numérica positiva')
+    selected = str(revision) if revision is not None else 'HEAD'
+    return svn_info(f'{url.rstrip("/")}@{selected}', selected)
+
+
+def export(destination, lock, runner, *, folders=SOURCE_FOLDERS, include_dlls=False):
+    lock = validate(lock)
+    destination = Path(destination)
+    if destination.exists() and any(destination.iterdir()):
+        raise ValueError(f'A pasta de exportação deve estar vazia: {destination}')
+    # Check repository identity at the pinned revision; never consult HEAD here.
+    if resolve(lock['svn_url'], lock['revision']) != lock:
+        raise ValueError('Origem/revisão/UUID SVN diferem dos fontes fixados')
+    destination.mkdir(parents=True, exist_ok=True)
+    for folder in (*folders, *(('DLLs',) if include_dlls else ())):
+        target = destination / folder
+        target.parent.mkdir(parents=True, exist_ok=True)
+        runner.run(['svn', 'export', '--non-interactive', '--ignore-externals', '--ignore-keywords',
+                    '--native-eol', 'LF', '-r', lock['revision'],
+                    f'{lock["svn_url"]}/{folder}@{lock["revision"]}', target])
+    # Only completed exports receive provenance. No text payload is decoded.
+    write_json(destination / STATE_FILE, lock)
+    return lock
+
+
+def source_info(root):
+    root = Path(root)
+    state = {'path': str(root), 'revision': None}
+    if (root / STATE_FILE).is_file():
+        lock = validate(json.loads((root / STATE_FILE).read_text(encoding='utf-8')))
+    elif (root / '.svn').is_dir():
+        lock = svn_info(root)
+    else:
+        return state
+    state.update(revision=lock['revision'], url=lock['svn_url'], uuid=lock['uuid'])
+    return state
 
 
 def verify(folder, lock):
-    state = metadata(folder, 'HEAD')
-    if not SHA.fullmatch(lock.get('commit') or ''):
-        raise ValueError('Fixe primeiro um commit do mirror em config/sources.lock.json')
-    if (state['commit'], state['revision'], state['url']) != (lock['commit'], str(lock['revision']), lock['svn_url'].rstrip('/')):
-        raise ValueError('Os fontes não correspondem ao SHA/revisão/origem fixados')
+    lock = validate(lock)
+    state = source_info(folder)
+    if (state.get('url'), state['revision'], state.get('uuid')) != (lock['svn_url'], lock['revision'], lock['uuid']):
+        raise ValueError('Os fontes não correspondem à revisão/origem/UUID SVN fixados')
     return state
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--repository', required=True)
-    parser.add_argument('--ref', help='vazio usa o commit fixado; necessário na primeira sincronização')
-    parser.add_argument('--lock', type=Path, default=ROOT / 'config/sources.lock.json')
-    parser.add_argument('--config', type=Path, default=ROOT / 'config/mirror.json')
+    parser.add_argument('--config', type=Path, default=ROOT / 'config/toolchain.json')
+    parser.add_argument('--revision', help='vazio consulta a revisão atual uma única vez')
     parser.add_argument('--output', type=Path, default=Path('dist/source-lock.json'))
-    parser.add_argument('--pin', action='store_true', help='atualiza o lock local para revisão e commit selecionados')
     args = parser.parse_args(argv)
-    cfg = json.loads(args.config.read_text())
-    existing = json.loads(args.lock.read_text())
-    ref = args.ref or existing.get('commit')
-    if not ref:
-        raise ValueError('O lock ainda não foi fixado. Sincronize o mirror e use --ref svn/trunk --pin.')
-    lock = resolve(args.repository, ref, cfg)
-    if not args.ref and lock != existing:
-        raise ValueError('O lock de fontes difere dos metadados do commit remoto')
+    cfg = json.loads(args.config.read_text(encoding='utf-8'))
+    lock = resolve(cfg['acbr_svn_url'], args.revision)
     write_json(args.output, lock)
-    if args.pin:
-        write_json(args.lock, lock)
-    import os
     if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            print(f"commit={lock['commit']}", file=output)
-            print(f"revision={lock['revision']}", file=output)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+            print(f'revision={lock["revision"]}', file=out)
     print(json.dumps(lock, indent=2))
+    return 0
+
+
+def export_main(argv=None):
+    parser = argparse.ArgumentParser(description='Baixa fontes da revisão SVN fixada para esta execução.')
+    parser.add_argument('--lock', type=Path, required=True)
+    parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--include-dlls', action='store_true')
+    parser.add_argument('--log', type=Path, default=Path('dist/source-download.log'))
+    args = parser.parse_args(argv)
+    export(args.sources, json.loads(args.lock.read_text(encoding='utf-8')),
+           Runner(args.log), include_dlls=args.include_dlls)
     return 0

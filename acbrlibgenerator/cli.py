@@ -36,7 +36,6 @@ def main(argv=None):
     parser.add_argument("--iscc", type=Path)
     parser.add_argument("--incremental", action="store_true")
     parser.add_argument("--expected-revision")
-    parser.add_argument("--expected-commit")
     parser.add_argument("--image", default=os.environ.get("BUILDER_IMAGE", ""), help="imagem/digest para registrar no manifesto")
     args = parser.parse_args(argv)
     try:
@@ -63,7 +62,7 @@ def main(argv=None):
                               "skipped": skipped}, ensure_ascii=False, indent=2))
         else:
             directory = execute(catalog, profile, args.environment, args.output, tool=tool, pcp=pcp,
-                                iscc=args.iscc, rebuild=not args.incremental, expected_revision=args.expected_revision, expected_commit=args.expected_commit,
+                                iscc=args.iscc, rebuild=not args.incremental, expected_revision=args.expected_revision,
                                 metadata={"profile": args.profile, "image": args.image})
             print(f"Resultado: {directory}")
         return 0

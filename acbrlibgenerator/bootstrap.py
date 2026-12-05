@@ -13,6 +13,7 @@ from .build import plan, source_info
 from .catalog import Catalog, xml
 from .common import Runner, lazbuild, primary_config, sha256, write_json
 from .source_patches import apply_compatibility
+from .sources import export, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"win32": ("i386", "win32"), "win64": ("x86_64", "win64"),
@@ -77,21 +78,8 @@ def read_toolchain(path):
 
 
 def prepare_sources(cfg, destination: Path, runner):
-    revision = cfg["acbr_revision"]
-    if destination.exists() and any(destination.iterdir()):
-        if not (destination / ".svn").is_dir():
-            raise ValueError(f"A pasta de fontes já contém arquivos sem controle SVN: {destination}")
-        actual = subprocess.check_output(["svn", "info", "--show-item", "revision", str(destination)], text=True).strip()
-        url = subprocess.check_output(["svn", "info", "--show-item", "url", str(destination)], text=True).strip()
-        if actual != revision or url.rstrip("/") != cfg["acbr_svn_url"].rstrip("/"):
-            raise ValueError(f"Fontes existentes não correspondem à revisão/URL configurada: {actual}, {url}")
-    else:
-        runner.run(["svn", "checkout", "--non-interactive", "--depth", "empty", "-r", revision, cfg["acbr_svn_url"], destination])
-    folders = ["Fontes", "Pacotes/Lazarus", "Projetos/ACBrLib/Fontes", "Projetos/ACBrMonitorPLUS", "Exemplos/ACBrDFe/Schemas"]
-    if os.name == "nt":
-        folders.append("DLLs")
-    for folder in folders:
-        runner.run(["svn", "update", "--non-interactive", "--parents", "--set-depth", "infinity", "-r", revision, destination / folder])
+    lock = resolve(cfg['acbr_svn_url'], cfg['acbr_revision'])
+    export(destination, lock, runner, include_dlls=os.name == 'nt')
 
 
 def package_catalog(directory: Path):
@@ -174,7 +162,6 @@ def main(argv=None):
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--existing-sources", action="store_true")
     parser.add_argument("--skip-pascal", action="store_true")
-    parser.add_argument("--expected-commit")
     parser.add_argument("--expected-revision")
     args = parser.parse_args(argv)
     args.environment = args.environment.resolve()
@@ -186,11 +173,11 @@ def main(argv=None):
         if (args.profile == "windows") != (os.name == "nt"):
             raise ValueError("O perfil deve corresponder ao sistema da máquina de preparação")
         if args.existing_sources:
-            if not args.expected_commit or not args.expected_revision:
-                raise ValueError('Fontes Git exigem --expected-commit e --expected-revision')
+            if not args.expected_revision:
+                raise ValueError('Fontes existentes exigem --expected-revision')
             state = source_info(args.sources)
-            if (state.get('commit'), state.get('revision'), state.get('url')) != (args.expected_commit, args.expected_revision, cfg['acbr_svn_url'].rstrip('/')):
-                raise ValueError('Fontes Git não correspondem ao SHA/revisão/origem selecionados')
+            if (state.get('revision'), state.get('url')) != (args.expected_revision, cfg['acbr_svn_url'].rstrip('/')):
+                raise ValueError('Fontes não correspondem à revisão/origem SVN selecionadas')
             source_patches = apply_compatibility(args.sources, runner)
         else:
             prepare_sources(cfg, args.sources, runner)

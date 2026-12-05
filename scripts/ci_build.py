@@ -1,4 +1,4 @@
-"""Build a resolved mirror commit; the image only supplies the Pascal toolchain."""
+"""Build sources exported from the SVN revision fixed for this run."""
 import json
 import os
 from pathlib import Path
@@ -9,11 +9,10 @@ root = Path(__file__).resolve().parents[1]
 libraries = os.environ.get('LIBRARIES', 'all')
 monitor = (os.name == 'nt') and (os.environ.get('MONITOR', 'true') == 'true')
 installer = os.environ.get('INSTALLER', 'true') == 'true'
-commit = os.environ['SOURCE_COMMIT']
 revision = os.environ['SOURCE_REVISION']
 sources = root / 'build/acbr'
 args = ['build', '--libraries', libraries, '--monitor' if monitor else '--no-monitor',
-        '--expected-revision', revision, '--expected-commit', commit]
+        '--expected-revision', revision]
 if os.name == 'nt':
     args += ['--profile', 'windows', '--sources', str(sources), '--environment', 'C:/acbr-env',
              '--output', 'dist', '--installer' if monitor and installer else '--no-installer']
@@ -33,7 +32,7 @@ else:
     bootstrap = ['python3', '/opt/generator/scripts/bootstrap.py', '--profile', 'linux64',
                  '--environment', '/opt/pascal', '--sources', '/opt/acbr', '--installers', '/usr/local/bin',
                  '--state', '/opt/build-state', '--skip-pascal', '--existing-sources',
-                 '--expected-commit', commit, '--expected-revision', revision]
+                 '--expected-revision', revision]
     build = ['python3', '/opt/generator/scripts/acbrbuild.py', *args, '--profile', 'linux64',
              '--sources', '/opt/acbr', '--no-installer', '--output', '/artifacts', '--image', digest]
     # Single container: package preparation and compilation must share its writable layer.

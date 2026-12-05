@@ -38,7 +38,7 @@ def collect(artifacts, sources, lock, output, templates=ROOT/'ACBrLib', recipes=
         report=json.loads(manifest.read_text())
         if report['status']!='success':
             raise ValueError(f'Build incompleto: {manifest}')
-        if (report['source'].get('commit'),str(report['source']['revision'])) != (lock['commit'],str(lock['revision'])):
+        if (report['source'].get('url'), str(report['source']['revision']), report['source'].get('uuid')) != (lock['svn_url'].rstrip('/'), str(lock['revision']), lock['uuid']):
             raise ValueError('Artefatos de revisões diferentes não podem ser publicados juntos')
         for job in report['jobs']:
             if job['status']!='success':raise ValueError('Compilação incompleta no manifesto')
