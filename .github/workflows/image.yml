@@ -44,7 +44,7 @@ jobs:
           ref = resolve_git_ref(cfg['installers_repository'], cfg['installers_ref'])
           image = f"ghcr.io/{os.environ['GITHUB_REPOSITORY'].lower()}/builder"
           key = hashlib.sha256(f"{os.environ['TOOLCHAIN_HASH']}:{ref}".encode()).hexdigest()
-          selected = os.environ.get('REQUESTED_IMAGE') or f"{image}:toolchain-{key}"
+          selected = os.environ.get('REQUESTED_IMAGE') or f"{image}:toolchain-{key}-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print(f"image={image}", file=out)
               print(f"selected={selected}", file=out)
@@ -64,11 +64,14 @@ jobs:
         shell: python
         run: |
           import os, subprocess
-          result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', os.environ['SELECTED_IMAGE']])
-          if result.returncode and os.environ.get('REQUESTED_IMAGE'):
-              raise SystemExit('A imagem informada não existe ou não está acessível')
+          exists = False
+          if os.environ.get('REQUESTED_IMAGE'):
+              result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', os.environ['SELECTED_IMAGE']])
+              if result.returncode:
+                  raise SystemExit('A imagem informada não existe ou não está acessível')
+              exists = True
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print(f"exists={str(result.returncode == 0).lower()}", file=out)
+              print(f"exists={str(exists).lower()}", file=out)
       - uses: docker/build-push-action@v7
         if: steps.existing.outputs.exists != 'true'
         id: build
@@ -76,6 +79,8 @@ jobs:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64
+          no-cache: true
+          pull: true
           push: true
           tags: |
             ${{ steps.config.outputs.selected }}
@@ -84,8 +89,6 @@ jobs:
           build-args: |
             INSTALLERS_REPOSITORY=${{ steps.config.outputs.repository }}
             INSTALLERS_REF=${{ steps.config.outputs.ref }}
-          cache-from: type=gha,scope=pascal-builder
-          cache-to: type=gha,mode=max,scope=pascal-builder
       - name: Registrar referência imutável
         id: resolved
         env:

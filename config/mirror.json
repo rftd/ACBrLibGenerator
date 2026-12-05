@@ -2,5 +2,11 @@
   "svn_url": "https://svn.code.sf.net/p/acbr/code/trunk2/",
   "branch": "svn/trunk",
   "start_revision": 48919,
-  "max_blob_bytes": 104857600
+  "max_blob_bytes": 104857600,
+  "verify_files": [
+    "Fontes/ACBrComum/ACBr.inc",
+    "Fontes/ACBrComum/ACBrUtil.Strings.pas",
+    "Fontes/ACBrComum/ACBrUtil.DateTime.pas",
+    "Projetos/ACBrLib/Fontes/Comum/ACBrLibComum.pas"
+  ]
 }

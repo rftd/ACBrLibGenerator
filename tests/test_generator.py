@@ -94,6 +94,14 @@ class GeneratorTests(unittest.TestCase):
         self.assertNotEqual(result[0]['binary'],result[1]['binary'])
         self.assertEqual(result[0]['command'][-1],str(self.path.resolve()))
 
+    def test_clean_build_rebuilds_dependencies_but_incremental_does_not(self):
+        jobs, _ = plan(self.catalog, profile())
+        for rebuild in (True, False):
+            entries = describe(jobs, self.root/'preview', ['lazbuild'], self.root/'config', rebuild)
+            for entry in entries:
+                self.assertEqual('-B' in entry['command'], rebuild)
+                self.assertEqual('--recursive' in entry['command'], rebuild)
+
     def runner(self, behavior):
         class Fake(Runner):
             def say(self,text):

@@ -4,11 +4,23 @@ import json
 from pathlib import Path
 import re
 import tempfile
-from .mirror import git, metadata
+from .mirror import git, metadata, raw_attributes
 from .common import write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = re.compile(r'^[0-9a-f]{40}$')
+
+
+def materialize(folder, commit):
+    """Restore a disposable CI checkout from blobs, bypassing Git conversions."""
+    if not SHA.fullmatch(commit or '') or metadata(folder, 'HEAD')['commit'] != commit:
+        raise ValueError('Checkout não corresponde ao commit de fontes selecionado')
+    raw_attributes(folder)
+    # Discard cached stat data: checkout-index otherwise skips files whose
+    # timestamps still match the index even after attributes have changed.
+    git(folder, 'read-tree', '--empty')
+    git(folder, 'read-tree', 'HEAD')
+    git(folder, 'checkout-index', '--all', '--force')
 
 
 def resolve(repository, ref, config):

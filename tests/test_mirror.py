@@ -6,7 +6,7 @@ import unittest
 import json
 from unittest.mock import patch
 from acbrlibgenerator.mirror import sync, check_blobs
-from acbrlibgenerator.sources import resolve, verify
+from acbrlibgenerator.sources import resolve, verify, materialize
 from acbrlibgenerator.build import source_info
 from acbrlibgenerator.release_snapshot import freeze, restore
 
@@ -104,3 +104,47 @@ class MirrorIntegrationTests(unittest.TestCase):
         self.assertEqual(lock_file.read_bytes(),original)
         self.assertEqual(resolve(str(self.remote),restored['commit'],self.config),lock)
         self.assertEqual(restored['revision'],'2')
+
+    def test_raw_bytes_survive_import_cache_restore_and_checkout(self):
+        payloads = {
+            'ansi.pas': "const Texto = 'ação e conversão';\n".encode('cp1252'),
+            'utf8.pas': b'\xef\xbb\xbf' + "const Texto = 'ação';\r\n".encode('utf-8'),
+            'binary.bin': bytes(range(256)),
+        }
+        for name, data in payloads.items():
+            path = self.wc / name
+            path.write_bytes(data)
+            run('svn', 'add', path)
+        run('svn', 'commit', self.wc, '-m', 'mixed encodings')
+        config = {**self.config, 'verify_files': list(payloads)}
+        first = sync(config, str(self.remote), self.root / 'cache', 3, True)
+        restored = sync(config, str(self.remote), self.root / 'restored-cache', 3, True)
+        self.assertEqual(first['commit'], restored['commit'])
+        self.assertEqual(set(restored['verified_files']), set(payloads))
+        checkout = self.root / 'checkout'
+        run('git', 'clone', '--branch', 'svn/trunk', self.remote, checkout)
+        # Reproduce transformations from a runner/global attributes setup.
+        (checkout / '.git/info/attributes').write_text('*.pas text eol=crlf\n')
+        (checkout / 'ansi.pas').unlink()
+        run('git', '-C', checkout, 'checkout-index', '--all', '--force')
+        self.assertNotEqual((checkout / 'ansi.pas').read_bytes(), payloads['ansi.pas'])
+        materialize(checkout, first['commit'])
+        for name, data in payloads.items():
+            self.assertEqual((checkout / name).read_bytes(), data)
+        with self.assertRaises(ValueError):
+            materialize(checkout, '0' * 40)
+
+    def test_corrupted_import_is_rejected_before_publication(self):
+        config = {**self.config, 'verify_files': ['hello.txt']}
+        cache = self.root / 'cache'
+        first = sync(config, str(self.remote), cache, 2, True)
+        run('git', '-C', cache, 'checkout', '-b', 'corrupt', first['commit'])
+        run('git', '-C', cache, 'config', 'user.name', 'Test')
+        run('git', '-C', cache, 'config', 'user.email', 'test@example.com')
+        message = run('git', '-C', cache, 'show', '-s', '--format=%B', first['commit'])
+        (cache / 'hello.txt').write_bytes(b'wrong bytes\n')
+        run('git', '-C', cache, 'commit', '-am', message)
+        run('git', '-C', cache, 'update-ref', 'refs/remotes/svn/trunk', 'HEAD')
+        with self.assertRaisesRegex(ValueError, 'Bytes do mirror diferem'):
+            sync(config, str(self.remote), cache, 2, True)
+        self.assertEqual(run('git', '--git-dir', self.remote, 'rev-parse', 'refs/heads/svn/trunk'), first['commit'])

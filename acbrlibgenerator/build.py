@@ -86,7 +86,7 @@ def command(tool, pcp: Path, job: Job, directory: Path, rebuild: bool):
             raise ValueError(f"Caminho não suportado pelas opções FPC: {path}")
     args = [*tool, f"--pcp={pcp}", "--no-write-project", f"--bm={job.mode.name}", f"--os={job.mode.os}", f"--cpu={job.mode.cpu}"]
     if rebuild:
-        args.append("-B")
+        args.extend(["-B", "--recursive"])
     # --opt follows the LPI options. A final -o overrides its original output path.
     args.extend([f'--opt=-o{binary} -FU{units}', str(job.project.path)])
     return args, binary

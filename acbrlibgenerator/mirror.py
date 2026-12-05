@@ -1,11 +1,13 @@
 """One-way git-svn mirror. Never merges automation or writes back to SVN."""
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from urllib.parse import quote
 
 from .common import write_json
 
@@ -48,6 +50,31 @@ def metadata(folder, commit):
     return {'commit': sha, **identity}
 
 
+def raw_attributes(folder):
+    """Disable worktree transformations in a private mirror/source checkout."""
+    git(folder, 'config', 'core.autocrlf', 'false')
+    directory = Path(git(folder, 'rev-parse', '--absolute-git-dir').stdout.strip())
+    attributes = directory / 'info/attributes'
+    attributes.parent.mkdir(parents=True, exist_ok=True)
+    rule = b'* -text -filter -ident -working-tree-encoding\n'
+    existing = attributes.read_bytes() if attributes.exists() else b''
+    if not existing.endswith(rule):
+        attributes.write_bytes(existing + b'\n' + rule)
+
+
+def verify_svn_files(folder, state, paths):
+    """Compare raw Git blobs with svn cat, without decoding either payload."""
+    verified = {}
+    for path in paths:
+        target = f"{state['url']}/{quote(path, safe='/')}@{state['revision']}"
+        original = subprocess.check_output(['svn', 'cat', '--ignore-keywords', '-r', state['revision'], target])
+        mirrored = subprocess.check_output(['git', '-C', str(folder), 'cat-file', 'blob', f"{state['commit']}:{path}"])
+        if mirrored != original:
+            raise ValueError(f'Bytes do mirror diferem do SVN r{state["revision"]}: {path}; publicação interrompida')
+        verified[path] = hashlib.sha256(original).hexdigest()
+    return verified
+
+
 def check_blobs(folder, commit, previous=None, limit=100 * 1024 * 1024):
     args = ['rev-list', '--objects', commit]
     if previous:
@@ -78,7 +105,7 @@ def sync(config, repository, cache, revision=None, push=False):
     cache.mkdir(parents=True, exist_ok=True)
     if not (cache / '.git').is_dir():
         subprocess.run(['git', 'init', str(cache)], check=True, capture_output=True)
-    git(cache, 'config', 'core.autocrlf', 'false')
+    raw_attributes(cache)
     current_url = git(cache, 'config', '--get', 'svn-remote.svn.url', check=False).stdout.strip()
     if current_url and current_url.rstrip('/') != url:
         raise ValueError('O cache pertence a outro SVN; use uma nova pasta de cache')
@@ -113,6 +140,7 @@ def sync(config, repository, cache, revision=None, push=False):
     state = metadata(cache, tracking)
     if state['url'] != url:
         raise ValueError('Origem do commit importado difere da configuração SVN')
+    state['verified_files'] = verify_svn_files(cache, state, config.get('verify_files', []))
     if previous:
         git(cache, 'merge-base', '--is-ancestor', previous, state['commit'])
     check_blobs(cache, state['commit'], previous, config.get('max_blob_bytes', 100 * 1024 * 1024))
