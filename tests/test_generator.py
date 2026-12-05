@@ -11,7 +11,7 @@ from acbrlibgenerator.catalog import Catalog
 from acbrlibgenerator.build import plan, describe, execute
 from acbrlibgenerator.common import Runner, sha256
 from acbrlibgenerator.installer import prepare
-from acbrlibgenerator.bootstrap import read_toolchain
+from acbrlibgenerator.bootstrap import read_toolchain, resolve_git_ref
 
 LPI = '''<CONFIG><ProjectOptions><VersionInfo><StringTable ProductVersion="1.2.3"/></VersionInfo><BuildModes>
 <Item1 Name="Win32"/><Item2 Name="Linux"><CompilerOptions><Target><Filename Value="bin/Linux/ST/libtest"/></Target><CodeGeneration><TargetCPU Value="x86_64"/><TargetOS Value="linux"/></CodeGeneration></CompilerOptions></Item2>
@@ -166,6 +166,22 @@ class ProcessTests(unittest.TestCase):
     def test_toolchain_uses_numeric_revision_and_commit(self):
         cfg=read_toolchain(Path(__file__).resolve().parents[1]/'config/toolchain.json')
         self.assertTrue(cfg['acbr_revision'].isdigit())
-        self.assertEqual(len(cfg['installers_ref']),40)
+        self.assertTrue(cfg['installers_ref'].strip())
+        self.assertFalse(any(c.isspace() for c in cfg['installers_ref']))
+    def test_resolve_git_ref_handles_sha_and_branch(self):
+        sha='a'*40
+        self.assertEqual(resolve_git_ref('https://example.invalid/repo.git',sha),sha)
+        with tempfile.TemporaryDirectory() as root:
+            repo=Path(root)/'repo'
+            subprocess.run(['git','init','-b','main',str(repo)],check=True,capture_output=True)
+            subprocess.run(['git','-C',str(repo),'config','user.email','test@example.com'],check=True)
+            subprocess.run(['git','-C',str(repo),'config','user.name','Test'],check=True)
+            (repo/'README.md').write_text('ok\n',encoding='utf-8')
+            subprocess.run(['git','-C',str(repo),'add','README.md'],check=True)
+            subprocess.run(['git','-C',str(repo),'commit','-m','init'],check=True,capture_output=True)
+            head=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
+            self.assertEqual(resolve_git_ref(str(repo),'main'),head)
+            with self.assertRaises(ValueError):
+                resolve_git_ref(str(repo),'inexistente')
 
 if __name__=='__main__':unittest.main()

@@ -2,7 +2,7 @@
 FROM rust:1.99.1-bookworm AS installers
 RUN apt-get update && apt-get install -y --no-install-recommends git pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev && rm -rf /var/lib/apt/lists/*
 ARG INSTALLERS_REPOSITORY=https://github.com/rftd/ACBrInstall.git
-ARG INSTALLERS_REF=97a72d9d33791a13ff077c36a76295844bae5089
+ARG INSTALLERS_REF=fd8a6ca59cfa5743ee6cbbf21f1e54de8051f3a3
 WORKDIR /build/installers
 RUN git init && git remote add origin "$INSTALLERS_REPOSITORY" && git fetch --depth 1 origin "$INSTALLERS_REF" && git checkout --detach FETCH_HEAD && test "$(git rev-parse HEAD)" = "$INSTALLERS_REF"
 RUN --mount=type=cache,target=/usr/local/cargo/registry cargo build --release --locked -p acbrinstall -p pascalinstall

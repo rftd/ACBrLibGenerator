@@ -1,6 +1,6 @@
 {
   "installers_repository": "https://github.com/rftd/ACBrInstall.git",
-  "installers_ref": "97a72d9d33791a13ff077c36a76295844bae5089",
+  "installers_ref": "main",
   "fpc": "release_3_2_2",
   "lazarus": "lazarus_4_6",
   "acbr_svn_url": "https://svn.code.sf.net/p/acbr/code/trunk2/",

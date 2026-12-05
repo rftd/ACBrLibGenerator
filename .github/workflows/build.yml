@@ -125,11 +125,15 @@ jobs:
         id: config
         shell: python
         run: |
-          import json, os
-          cfg = json.load(open('config/toolchain.json'))
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, '.')
+          from acbrlibgenerator.bootstrap import read_toolchain, resolve_git_ref
+          cfg = read_toolchain(Path('config/toolchain.json'))
+          ref = resolve_git_ref(cfg['installers_repository'], cfg['installers_ref'])
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print(f"repository={cfg['installers_repository'].removeprefix('https://github.com/').removesuffix('.git')}", file=out)
-              print(f"ref={cfg['installers_ref']}", file=out)
+              print(f"ref={ref}", file=out)
       - uses: actions/checkout@v7
         with:
           repository: ${{ steps.config.outputs.repository }}

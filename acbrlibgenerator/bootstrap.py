@@ -41,13 +41,36 @@ def install_pascal(environment, pascal, cfg, cross, build_options, runner):
                     '--only=FPCCleanOnly,FPCBuildOnly,LazarusBuildOnly', '--noconfirm', '--verbose'])
 
 
+def is_commit_sha(value: str) -> bool:
+    return isinstance(value, str) and len(value) == 40 and all(c in "0123456789abcdef" for c in value)
+
+
+def resolve_git_ref(repository: str, ref: str) -> str:
+    ref = ref.strip()
+    if is_commit_sha(ref):
+        return ref
+    if not ref or any(c.isspace() for c in ref) or ref.startswith("-"):
+        raise ValueError("installers_ref deve ser uma referência Git válida ou commit completo")
+    candidates = [ref] if ref == "HEAD" or ref.startswith("refs/") else [f"refs/heads/{ref}", f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", ref]
+    output = subprocess.check_output(["git", "ls-remote", repository, *candidates], text=True)
+    resolved = {}
+    for line in output.splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) == 2 and is_commit_sha(parts[0].strip()):
+            resolved[parts[1].strip()] = parts[0].strip()
+    for candidate in candidates:
+        if candidate in resolved:
+            return resolved[candidate]
+    raise ValueError(f"Não foi possível resolver installers_ref '{ref}' em {repository}")
+
+
 def read_toolchain(path):
     cfg = json.loads(path.read_text(encoding="utf-8"))
     if not cfg["acbr_revision"].isdigit() or int(cfg["acbr_revision"]) <= 0:
         raise ValueError("acbr_revision deve ser uma revisão SVN numérica fixa")
     ref = cfg["installers_ref"]
-    if len(ref) != 40 or any(c not in "0123456789abcdef" for c in ref):
-        raise ValueError("installers_ref deve ser um commit Git completo")
+    if not isinstance(ref, str) or not ref.strip() or any(c.isspace() for c in ref) or ref.startswith("-"):
+        raise ValueError("installers_ref deve ser uma referência Git válida ou commit completo")
     if not cfg["acbr_svn_url"].startswith("https://svn.code.sf.net/p/acbr/code/"):
         raise ValueError("Use o SVN oficial do ACBr")
     return cfg

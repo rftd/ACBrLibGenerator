@@ -36,15 +36,20 @@ jobs:
           REQUESTED_IMAGE: ${{ inputs.image }}
         shell: python
         run: |
-          import json, os
-          cfg = json.load(open('config/toolchain.json'))
+          import hashlib, os, sys
+          from pathlib import Path
+          sys.path.insert(0, '.')
+          from acbrlibgenerator.bootstrap import read_toolchain, resolve_git_ref
+          cfg = read_toolchain(Path('config/toolchain.json'))
+          ref = resolve_git_ref(cfg['installers_repository'], cfg['installers_ref'])
           image = f"ghcr.io/{os.environ['GITHUB_REPOSITORY'].lower()}/builder"
-          selected = os.environ.get('REQUESTED_IMAGE') or f"{image}:toolchain-{os.environ['TOOLCHAIN_HASH']}"
+          key = hashlib.sha256(f"{os.environ['TOOLCHAIN_HASH']}:{ref}".encode()).hexdigest()
+          selected = os.environ.get('REQUESTED_IMAGE') or f"{image}:toolchain-{key}"
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print(f"image={image}", file=out)
               print(f"selected={selected}", file=out)
               print(f"repository={cfg['installers_repository']}", file=out)
-              print(f"ref={cfg['installers_ref']}", file=out)
+              print(f"ref={ref}", file=out)
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
